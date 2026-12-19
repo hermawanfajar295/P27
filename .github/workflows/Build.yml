@@ -1,0 +1,46 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Ekstrak ZIP jika ada
+        run: |
+          # Taruh file .zip proyek di root repo; kalau ada, isinya menggantikan kode proyek (folder .github tidak disentuh).
+          zip_file=$(ls -t ./*.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$zip_file" ]; then
+            echo "Memakai zip: $zip_file"
+            mkdir -p "$RUNNER_TEMP/zipproj"
+            unzip -q -o "$zip_file" -d "$RUNNER_TEMP/zipproj" -x '*/.github/*' '.github/*' '*/node_modules/*'
+            pj=$(find "$RUNNER_TEMP/zipproj" -name package.json -not -path '*/node_modules/*' | head -n 1)
+            if [ -z "$pj" ]; then echo "package.json tidak ditemukan di zip"; exit 1; fi
+            root=$(dirname "$pj")   # zip boleh punya folder pembungkus (mis. PixelFc27-main)
+            rm -rf src public assets tools index.html package.json package-lock.json vite.config.js capacitor.config.json
+            cp -a "$root"/. .
+          fi
+          ls
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+
+      - run: npm install
+      - run: npm run build
+      - run: npx cap add android
+      - run: npx @capacitor/assets generate --android --assetPath assets
+      - run: sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
+      - run: npx cap sync android
+      - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PixelFC27-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
